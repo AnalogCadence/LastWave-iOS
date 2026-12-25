@@ -1,13 +1,13 @@
-name: Personal LastWave IPA (99e55d3)
+name: Personal LastWave IPA (dark icon)
 on:
   push:
-    branches: ["personal-build-99e55d3"]
-    paths: [".github/workflows/personal-ipa.yml"]
+    branches: ["personal-build-dark-icon"]
+    paths: [".github/workflows/personal-ipa.yml", "LastWave/Resources/Assets.xcassets/AppIcon.appiconset/**"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: personal-ipa-99e55d3
+  group: personal-ipa-dark-icon
   cancel-in-progress: false
 env:
   XCODEGEN_VERSION: 2.49.1
@@ -24,7 +24,16 @@ jobs:
       - name: Verify source tree
         run: |
           git fetch --depth=1 origin 99e55d3b8d63a6dc0ee8ae2b761e2a17e69a5ae0
-          git diff --exit-code FETCH_HEAD -- LastWave LastWaveWidgets LastWaveTests project.yml scripts
+          git diff --exit-code FETCH_HEAD -- LastWave LastWaveWidgets LastWaveTests project.yml scripts ':!LastWave/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json' ':!LastWave/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png'
+          python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path('LastWave/Resources/Assets.xcassets/AppIcon.appiconset')
+          entries = json.loads((p/'Contents.json').read_text())['images']
+          assert len(entries) == 2
+          assert entries[0]['filename'] == 'AppIcon.png'
+          assert entries[1]['appearances'] == [{'appearance':'luminosity','value':'dark'}]
+          assert (p/'AppIcon-Dark.png').is_file()
+          PY
       - name: Install pinned XcodeGen
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
@@ -45,12 +54,12 @@ jobs:
           codesign --force --sign - --entitlements LastWaveWidgets/LastWaveWidgets.entitlements "$APP/PlugIns/LastWaveWidgets.appex"
           codesign --force --sign - --entitlements LastWave/LastWave.entitlements "$APP"
           mkdir -p Payload && ditto "$APP" Payload/LastWave.app
-          zip -qry LastWave-iOS-99e55d3.ipa Payload
-          python3 scripts/check_ipa.py LastWave-iOS-99e55d3.ipa
-          shasum -a 256 LastWave-iOS-99e55d3.ipa
+          zip -qry LastWave-iOS-99e55d3-DarkIcon.ipa Payload
+          python3 scripts/check_ipa.py LastWave-iOS-99e55d3-DarkIcon.ipa
+          shasum -a 256 LastWave-iOS-99e55d3-DarkIcon.ipa
       - uses: actions/upload-artifact@v7.0.2
         with:
-          path: LastWave-iOS-99e55d3.ipa
+          path: LastWave-iOS-99e55d3-DarkIcon.ipa
           archive: false
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
