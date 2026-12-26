@@ -53,6 +53,30 @@ struct PlayerButtonStyle: ButtonStyle {
     }
 }
 
+/// Translucent full-player button, readable over any album artwork.
+struct PlayerGlassCircleStyle: ButtonStyle {
+    let side: CGFloat
+    var isOn = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: side * 0.42, weight: .semibold))
+            .foregroundStyle(Color.white)
+            .frame(width: side, height: side)
+            .background {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        Circle().fill(Color.white.opacity(isOn ? 0.24 : 0.06))
+                    }
+            }
+            .overlay { Circle().strokeBorder(.white.opacity(isOn ? 0.5 : 0.18), lineWidth: 1) }
+            .contentShape(Circle())
+            .modifier(PressEffect(isPressed: configuration.isPressed))
+    }
+}
+
 /// Bare symbols, as in Apple's player.
 struct TransportStyle: ButtonStyle {
     let size: CGFloat
@@ -112,21 +136,27 @@ struct HapticButton: View {
 
 struct PlayPauseButton: View {
     let size: CGFloat
+    var glassSide: CGFloat? = nil
 
     @Environment(AppServices.self) private var services
 
     var body: some View {
         let player = services.player
-        HapticButton(
+        let button = HapticButton(
             title: player.looksPlaying ? "Pause" : "Play",
             symbol: player.looksPlaying ? "pause.fill" : "play.fill",
             isBusy: player.state == .loading
         ) { player.togglePlayPause() }
-            .buttonStyle(TransportStyle(size: size))
+        if let glassSide {
+            button.buttonStyle(PlayerGlassCircleStyle(side: glassSide))
+        } else {
+            button.buttonStyle(TransportStyle(size: size))
+        }
     }
 }
 
 struct TransportRow: View {
+    var isCompact = false
     @Environment(AppServices.self) private var services
 
     var body: some View {
@@ -141,7 +171,7 @@ struct TransportRow: View {
                 }
             }
             .buttonStyle(TransportStyle(size: 32))
-            PlayPauseButton(size: 44)
+            PlayPauseButton(size: 40, glassSide: isCompact ? 66 : 88)
             Group {
                 if player.current?.podcast != nil {
                     HapticButton(title: "Forward 30 Seconds", symbol: "goforward.30") {
@@ -154,8 +184,8 @@ struct TransportRow: View {
             .buttonStyle(TransportStyle(size: 32))
         }
         // Within reach of one thumb, and not spread over the whole width.
-        .frame(maxWidth: 276)
-        .frame(height: 64)
+        .frame(maxWidth: 314)
+        .frame(height: isCompact ? 66 : 88)
     }
 }
 
@@ -165,7 +195,7 @@ private struct ShuffleButton: View {
     var body: some View {
         let isOn = services.player.isShuffled
         Button("Shuffle", systemImage: "shuffle") { services.player.setShuffled(!isOn) }
-            .buttonStyle(PlayerButtonStyle(shape: .leading, height: BottomRow.height, isOn: isOn))
+            .buttonStyle(PlayerButtonStyle(height: BottomRow.height, isOn: isOn, isClear: true))
             .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -182,12 +212,12 @@ private struct RepeatButton: View {
             case .one: services.player.setRepeatMode(.off)
             }
         }
-        .buttonStyle(PlayerButtonStyle(shape: .trailing, height: BottomRow.height, isOn: mode != .off))
+        .buttonStyle(PlayerButtonStyle(height: BottomRow.height, isOn: mode != .off, isClear: true))
         .accessibilityValue(mode == .off ? "Off" : mode == .all ? "All Songs" : "This Song")
     }
 }
 
-/// Three connected pills; AirPlay and the queue share the middle one.
+/// A single glass pill for shuffle, AirPlay, queue and repeat.
 struct BottomRow: View {
     fileprivate static let height: CGFloat = 52
 
@@ -196,30 +226,29 @@ struct BottomRow: View {
 
     var body: some View {
         let isQueueOpen = navigator.nowPlayingPanel == .queue
-        HStack(spacing: Metrics.connectedGap) {
+        HStack(spacing: 4) {
             ShuffleButton()
-            HStack(spacing: 0) {
-                // The symbol grows with the view; at this size it matches its neighbours.
-                AirPlayButton()
-                    .frame(width: Metrics.minTapTarget, height: Metrics.minTapTarget)
-                    .frame(maxWidth: .infinity)
-                Button("Queue", systemImage: "list.bullet") {
-                    withAnimation(reduceMotion ? nil : .smooth) { navigator.nowPlayingPanel = isQueueOpen ? nil : .queue }
-                }
-                .buttonStyle(PlayerButtonStyle(height: Self.height, isOn: isQueueOpen, isClear: true))
-                .accessibilityAddTraits(isQueueOpen ? .isSelected : [])
+            AirPlayButton()
+                .frame(width: Metrics.minTapTarget, height: Metrics.minTapTarget)
+                .frame(maxWidth: .infinity)
+            Button("Queue", systemImage: "list.bullet") {
+                withAnimation(reduceMotion ? nil : .smooth) { navigator.nowPlayingPanel = isQueueOpen ? nil : .queue }
             }
-            .background(Color.primary.opacity(0.1), in: .rect(cornerRadius: Metrics.innerRadius, style: .continuous))
+            .buttonStyle(PlayerButtonStyle(height: Self.height, isOn: isQueueOpen, isClear: true))
+            .accessibilityAddTraits(isQueueOpen ? .isSelected : [])
             RepeatButton()
         }
+        .padding(3)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1) }
     }
 }
 
 private struct AirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = .label
-        view.activeTintColor = .label
+        view.tintColor = .white
+        view.activeTintColor = .white
         return view
     }
 
@@ -230,6 +259,7 @@ private struct AirPlayButton: UIViewRepresentable {
 
 /// The only part of the controls that reads the position, so nothing else redraws as the song moves.
 struct SeekBar: View {
+    var showsQuality = false
     private struct Drag: Equatable {
         var origin: TimeInterval
         var target: TimeInterval
@@ -241,8 +271,8 @@ struct SeekBar: View {
 
     var body: some View {
         let player = services.player
-        let duration = player.duration
-        let position = drag?.target ?? min(max(0, player.position), duration)
+        let duration = player.duration.isFinite ? max(0, player.duration) : 0
+        let position = drag?.target ?? min(max(0, player.position.isFinite ? player.position : 0), duration)
         VStack(spacing: 6) {
             bar(position: position, duration: duration)
             HStack(spacing: 8) {
@@ -250,7 +280,7 @@ struct SeekBar: View {
                     .fixedSize()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .allowsHitTesting(false)
-                QualityLabel().layoutPriority(1)
+                if showsQuality { QualityLabel().layoutPriority(1) }
                 Text(duration > 0 ? "-" + playbackTime(duration.rounded(.down) - position.rounded(.down)) : "--:--")
                     .fixedSize()
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -269,29 +299,44 @@ struct SeekBar: View {
 
     private func bar(position: TimeInterval, duration: TimeInterval) -> some View {
         let player = services.player
-        let fraction = duration > 0 ? position / duration : 0
+        let fraction = duration > 0 ? min(1, max(0, position / duration)) : 0
         return GeometryReader { proxy in
             let width = proxy.size.width
-            Capsule()
-                .fill(.primary.opacity(0.22))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(.primary.opacity(drag == nil ? 0.85 : 1)).frame(width: width * fraction)
-                }
-                .clipShape(.capsule)
-                .frame(height: drag == nil ? 7 : 12)
-                .frame(maxHeight: .infinity)
-                .animation(.snappy, value: drag == nil)
-                .contentShape(Rectangle().inset(by: -16))
-                .gesture(
-                    DragGesture(minimumDistance: 0).updating($drag) { value, state, _ in
-                        guard duration > 0, width > 0 else { return }
-                        let origin = state?.origin ?? position
-                        let target = origin + Double(value.translation.width / width) * duration
-                        state = Drag(origin: origin, target: min(max(0, target), duration))
+            let marker = min(max(CGFloat(fraction) * width, 2), max(2, width - 2))
+            ZStack(alignment: .leading) {
+                // Stylized waveform bars represent progress, not measured audio amplitude.
+                SwiftUI.Canvas { context, size in
+                    let count = max(1, Int(size.width / 4))
+                    let strideWidth = size.width / CGFloat(count)
+                    for index in 0..<count {
+                        let wave = CGFloat((index * 37 + index * index * 11) % 21) / 20
+                        let height = 6 + wave * 15
+                        let x = CGFloat(index) * strideWidth
+                        let rect = CGRect(x: x, y: (size.height - height) / 2,
+                                          width: min(2.2, strideWidth * 0.65), height: height)
+                        let played = Double(index) / Double(count) <= fraction
+                        context.fill(Path(roundedRect: rect, cornerRadius: 1.2),
+                                     with: .color(.white.opacity(played ? 0.88 : 0.28)))
                     }
-                )
+                }
+                .accessibilityHidden(true)
+                Capsule()
+                    .fill(.white)
+                    .frame(width: 3, height: drag == nil ? 32 : 38)
+                    .offset(x: marker - 1.5)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0).updating($drag) { value, state, _ in
+                    guard duration > 0, width > 0 else { return }
+                    let origin = state?.origin ?? position
+                    let target = Double(min(1, max(0, value.location.x / width))) * duration
+                    state = Drag(origin: origin, target: target)
+                }
+            )
         }
-        .frame(height: 12)
+        .frame(height: 42)
         .accessibilityElement()
         .accessibilityLabel("Track Position")
         .accessibilityValue("\(spoken(position)) of \(spoken(duration))")
@@ -309,7 +354,7 @@ struct SeekBar: View {
     }
 }
 
-private struct QualityLabel: View {
+struct QualityLabel: View {
     @Environment(AppServices.self) private var services
     @State private var showsDetail = false
 

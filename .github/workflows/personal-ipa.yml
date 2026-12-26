@@ -1,13 +1,13 @@
-name: Personal LastWave IPA (dark icon)
+name: Personal LastWave IPA (Now Playing)
 on:
   push:
-    branches: ["personal-build-dark-icon"]
-    paths: [".github/workflows/personal-ipa.yml", "LastWave/Resources/Assets.xcassets/AppIcon.appiconset/**"]
+    branches: ["personal-build-now-playing"]
+    paths: [".github/workflows/personal-ipa.yml", "LastWave/Features/Player/NowPlayingView.swift", "LastWave/Features/Player/PlayerControls.swift"]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: personal-ipa-dark-icon
+  group: personal-ipa-now-playing
   cancel-in-progress: false
 env:
   XCODEGEN_VERSION: 2.49.1
@@ -16,15 +16,15 @@ jobs:
   ipa:
     name: Build unsigned iPhone IPA
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Verify source tree
         run: |
-          git fetch --depth=1 origin 99e55d3b8d63a6dc0ee8ae2b761e2a17e69a5ae0
-          git diff --exit-code FETCH_HEAD -- LastWave LastWaveWidgets LastWaveTests project.yml scripts ':!LastWave/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json' ':!LastWave/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark.png'
+          git fetch --depth=1 origin 99117eb673a6a3f5bd652d3b819a4fe0f7a14b6b
+          git diff --exit-code FETCH_HEAD -- LastWave LastWaveWidgets LastWaveTests project.yml scripts ':!LastWave/Features/Player/NowPlayingView.swift' ':!LastWave/Features/Player/PlayerControls.swift'
           python3 - <<'PY'
           import json, pathlib
           p = pathlib.Path('LastWave/Resources/Assets.xcassets/AppIcon.appiconset')
@@ -54,12 +54,12 @@ jobs:
           codesign --force --sign - --entitlements LastWaveWidgets/LastWaveWidgets.entitlements "$APP/PlugIns/LastWaveWidgets.appex"
           codesign --force --sign - --entitlements LastWave/LastWave.entitlements "$APP"
           mkdir -p Payload && ditto "$APP" Payload/LastWave.app
-          zip -qry LastWave-iOS-99e55d3-DarkIcon.ipa Payload
-          python3 scripts/check_ipa.py LastWave-iOS-99e55d3-DarkIcon.ipa
-          shasum -a 256 LastWave-iOS-99e55d3-DarkIcon.ipa
+          zip -qry LastWave-iOS-NowPlaying.ipa Payload
+          python3 scripts/check_ipa.py LastWave-iOS-NowPlaying.ipa
+          shasum -a 256 LastWave-iOS-NowPlaying.ipa
       - uses: actions/upload-artifact@v7.0.2
         with:
-          path: LastWave-iOS-99e55d3-DarkIcon.ipa
+          path: LastWave-iOS-NowPlaying.ipa
           archive: false
           retention-days: 14
       - uses: actions/upload-artifact@v7.0.2
@@ -68,3 +68,36 @@ jobs:
           name: build-logs
           path: build-device.log
           retention-days: 5
+
+      - name: Preview Now Playing on simulator
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          xcodebuild build -project LastWave.xcodeproj -scheme LastWave -configuration Release -destination "generic/platform=iOS Simulator" -derivedDataPath build/preview ARCHS=x86_64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO > build-preview.log 2>&1 || { tail -80 build-preview.log; exit 1; }
+          SIM=$(python3 - <<'PYCODE'
+          import json, subprocess
+          devices = json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"]))["devices"]
+          phones = [d for runtime, entries in devices.items() if "iOS" in runtime for d in entries if "iPhone" in d["name"] and d.get("isAvailable", True)]
+          options = [d for d in phones if "Pro" in d["name"]] or phones
+          assert options, "No iPhone simulator available"
+          print(options[-1]["udid"])
+          PYCODE
+          )
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl ui "$SIM" appearance dark
+          xcrun simctl install "$SIM" build/preview/Build/Products/Release-iphonesimulator/LastWave.app
+          xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl launch "$SIM" in.clashprojects.lastwave -demo YES -screen nowPlaying
+          sleep 8
+          xcrun simctl io "$SIM" screenshot LastWave-NowPlaying-Preview.png
+          xcrun simctl shutdown "$SIM"
+      - name: Upload simulator preview
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: LastWave-NowPlaying-Preview
+          path: LastWave-NowPlaying-Preview.png
+          if-no-files-found: ignore
+          retention-days: 14
